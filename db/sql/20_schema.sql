@@ -17,6 +17,7 @@ CREATE TABLE vertex(
     heading REAL,
     velocity REAL,
     vertrate REAL,
+    onground BOOL,
     geometry geometry(POINT,4326) NOT NULL,
     flight_id UUID,
     FOREIGN KEY(flight_id)
