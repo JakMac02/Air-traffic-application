@@ -52,8 +52,7 @@ class OpenSkyProvider:
         gdf = self._request_vertices(time_start, time_end, bbx)
         prepared_gdf = self._prepare_vertices(gdf)
 
-        for identifier in prepared_gdf["identifier"].unique():
-            flight_vertices = prepared_gdf[prepared_gdf["identifier"] == identifier]
+        for identifier, flight_vertices in prepared_gdf.groupby("identifier", sort=False):
             if len(flight_vertices) > 1:
                 icao24 = flight_vertices["icao24"].iloc[0]
                 call = flight_vertices["callsign"].iloc[0]
@@ -81,6 +80,7 @@ class OpenSkyProvider:
                 "velocity",
                 "heading",
                 "vertrate",
+                "onground"
             ]
         ].copy()
         cropped_gdf["identifier"] = (
@@ -112,7 +112,6 @@ class OpenSkyProvider:
 
         # Generate response
         df = df.sort_values("time")
-        df = df[df["onground"] == False]
         df = df.dropna(subset=["callsign", "icao24", "lat", "lon", "time"])
 
         return GeoDataFrame(
