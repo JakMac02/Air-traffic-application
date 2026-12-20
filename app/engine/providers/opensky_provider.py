@@ -109,22 +109,37 @@ class OpenSkyProvider:
         flight_number = new_flight_vertices.cumsum().astype(str)
         flight_vertices_by_id["identifier"] = (flight_vertices_by_id["identifier"] + "-" + flight_number)
         
-        distance_delta = [0]
+        valid = [False]
+        t = 0
+        d = 0
+        prev_point = flight_vertices_by_id.iloc[0]
 
         for i in range(1, len(flight_vertices_by_id)):
-            prev_point = flight_vertices_by_id.iloc[i-1]
+            t += time_deltas.iat[i]
+
+            if t <= 0:
+                valid.append(False)
+                continue
+
             cur_point = flight_vertices_by_id.iloc[i]
-            _, _, distance_meters = self.geod.inv(
+
+            _, _, d = self.geod.inv(
                 prev_point.geometry.x, 
                 prev_point.geometry.y, 
                 cur_point.geometry.x, 
                 cur_point.geometry.y
             )
-            distance_delta.append(distance_meters)
+    
+            speed = d / t
+            if (speed > 1) and (speed < 340):
+                prev_point = cur_point
+                valid.append(True)
+                t = 0
+            else:
+                valid.append(False)
 
-        speed = distance_delta / time_deltas
-        distance_is_possible_to_go = (speed > 1) & (speed < 340)
-        flight_vertices_by_id = flight_vertices_by_id[distance_is_possible_to_go]
+
+        flight_vertices_by_id = flight_vertices_by_id[valid]
 
         return flight_vertices_by_id
     
