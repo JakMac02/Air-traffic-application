@@ -1,3 +1,4 @@
+from pyproj import Geod
 from typing import Tuple
 from pandas import to_datetime
 from shapely import LineString
@@ -9,9 +10,27 @@ from geopandas import GeoDataFrame, points_from_xy
 from ..utils.validation import type_check, value_check_within, value_check_greater_than
 
 
+COLUMNS = [
+    "callsign",
+    "icao24",
+    "time",
+    "geometry",
+    "baroaltitude",
+    "velocity",
+    "heading",
+    "vertrate",
+    "onground"
+]
+
+CLEAN_COLUMNS = COLUMNS.copy()
+CLEAN_COLUMNS.remove("callsign")
+CLEAN_COLUMNS.remove("icao24")
+
+
 class OpenSkyProvider:
     def __init__(self):
         self.trino = Trino()
+        self.geod = Geod(ellps="WGS84")
 
     def get(
         self,
@@ -62,45 +81,58 @@ class OpenSkyProvider:
 
             for identifier, flight_vertices in flight_vertices_by_id.groupby("identifier", sort=False):
                 if len(flight_vertices) > 1:
-                    icao24 = flight_vertices["icao24"].iloc[0]
-                    call = flight_vertices["callsign"].iloc[0]
-                    flight_vertices = flight_vertices.drop(
-                        columns=["callsign", "icao24", "identifier"]
-                    )
+                    icao24 = flight_vertices["icao24"].iat[0]
+                    call = flight_vertices["callsign"].iat[0]
+                    flight_vertices = flight_vertices[CLEAN_COLUMNS]
+
+                    vertices_in_flight = flight_vertices.loc[flight_vertices["onground"] == False, "geometry"]
 
                     yield Flight(
                         callsign=call,
-                        geometry=LineString(flight_vertices.geometry),
-                        time_start=flight_vertices["time"].min(),
-                        time_end=flight_vertices["time"].max(),
+                        geometry=LineString(vertices_in_flight) if len(vertices_in_flight) > 1 else LineString(),
+                        time_start=flight_vertices["time"].iat[0],
+                        time_end=flight_vertices["time"].iat[-1],
                         properties={"icao24": icao24},
                         vertices=flight_vertices,
                     )
 
     def _identify_separate_flights(self, flight_vertices_by_id):
-        time_deltas = flight_vertices_by_id["time"].diff() 
-        new_flight_vertices = time_deltas > timedelta(minutes=10)
+        # Note: The first point (where time_deltas is NaN) is dropped by this filter
+        
+        flight_vertices_by_id = flight_vertices_by_id.sort_values("time").reset_index(drop=True)
+
+        if len(flight_vertices_by_id) <= 1:
+            return flight_vertices_by_id
+
+        time_deltas = flight_vertices_by_id["time"].diff().dt.total_seconds() 
+        new_flight_vertices = time_deltas > timedelta(minutes=10).total_seconds()
         flight_number = new_flight_vertices.cumsum().astype(str)
         flight_vertices_by_id["identifier"] = (flight_vertices_by_id["identifier"] + "-" + flight_number)
+        
+        distance_delta = [0]
+
+        for i in range(1, len(flight_vertices_by_id)):
+            prev_point = flight_vertices_by_id.iloc[i-1]
+            cur_point = flight_vertices_by_id.iloc[i]
+            _, _, distance_meters = self.geod.inv(
+                prev_point.geometry.x, 
+                prev_point.geometry.y, 
+                cur_point.geometry.x, 
+                cur_point.geometry.y
+            )
+            distance_delta.append(distance_meters)
+
+        speed = distance_delta / time_deltas
+        distance_is_possible_to_go = (speed > 1) & (speed < 340)
+        flight_vertices_by_id = flight_vertices_by_id[distance_is_possible_to_go]
+
         return flight_vertices_by_id
     
     def _prepare_vertices(self, gdf):
         if gdf.empty:
             return gdf
 
-        cropped_gdf = gdf[
-            [
-                "callsign",
-                "icao24",
-                "time",
-                "geometry",
-                "baroaltitude",
-                "velocity",
-                "heading",
-                "vertrate",
-                "onground"
-            ]
-        ].copy()
+        cropped_gdf = gdf[COLUMNS].copy()
 
         cropped_gdf = cropped_gdf.dropna(subset=["callsign", "icao24", "time", "geometry"])
 
