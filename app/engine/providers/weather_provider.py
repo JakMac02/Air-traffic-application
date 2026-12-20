@@ -19,9 +19,8 @@ class WeatherProvider:
             reader_obj = csv.reader(f, delimiter=delimiter)
             for row in reader_obj:
                 try:
-                    dt = datetime.strptime(row[2], "%Y-%m-%d %H:%M:%S").replace(
-                        tzinfo=timezone.utc
-                    )
+                    dt = datetime.fromisoformat(row[2])
+                    dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
                     decoded = Metar.Metar(row[3], dt.month, dt.year)
                     heights = [
